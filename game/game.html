@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Meteor Dodge — built from one prompt</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0b1030; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; }
+  #wrap { position: relative; width: min(100vw, 56.25vh); height: min(100vh, 177.78vw); }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: 4%;
+    text-align: center; color: #cdd6ff; font-size: 14px; letter-spacing: 2px;
+    text-transform: uppercase; pointer-events: none; opacity: 0.8;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1080" height="1920"></canvas>
+  <div id="hint">Tap / Space — dash to the next lane</div>
+</div>
+<script type="module">
+  import { WORLD, createGame, step, dash, playerX } from './game.js';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const game = createGame((Date.now() % 100000) | 0);
+
+  // ---- drawing (same look as the video frames) ----
+  function drawBackground(t) {
+    const g = ctx.createLinearGradient(0, 0, 0, WORLD.height);
+    g.addColorStop(0, '#0b1030');
+    g.addColorStop(0.6, '#160b33');
+    g.addColorStop(1, '#2a0f38');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+  }
+
+  function drawLanes() {
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([18, 26]);
+    for (const x of WORLD.lanes) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, WORLD.height);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawMeteor(m) {
+    ctx.save();
+    ctx.translate(WORLD.lanes[m.lane], m.y);
+    ctx.rotate(m.spin);
+    const r = m.radius;
+    const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+    g.addColorStop(0, '#ffd166');
+    g.addColorStop(0.45, '#f4842b');
+    g.addColorStop(1, '#b23a1d');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(90,20,0,0.55)';
+    for (const [cx, cy, cr] of [[-0.3, -0.1, 0.22], [0.25, 0.3, 0.16], [0.05, -0.42, 0.13]]) {
+      ctx.beginPath();
+      ctx.arc(cx * r, cy * r, cr * r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawPlayer() {
+    const x = playerX(game);
+    const y = WORLD.playerY;
+    ctx.save();
+    ctx.translate(x, y);
+    // flame
+    const flick = 26 + Math.sin(game.time * 31) * 9;
+    const fg = ctx.createLinearGradient(0, 30, 0, 30 + flick + 40);
+    fg.addColorStop(0, 'rgba(255,190,80,0.95)');
+    fg.addColorStop(1, 'rgba(255,80,40,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.moveTo(-22, 34);
+    ctx.lineTo(0, 34 + flick + 40);
+    ctx.lineTo(22, 34);
+    ctx.closePath();
+    ctx.fill();
+    // ship
+    ctx.fillStyle = '#37e6ff';
+    ctx.strokeStyle = '#e8fbff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, -58);
+    ctx.lineTo(46, 40);
+    ctx.lineTo(0, 18);
+    ctx.lineTo(-46, 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHud() {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 64px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('METEOR DODGE', WORLD.width / 2, 110);
+    ctx.font = 'bold 150px system-ui, sans-serif';
+    ctx.fillText(String(game.score), WORLD.width / 2, 300);
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillStyle = '#9fb4ff';
+    ctx.fillText('SCORE', WORLD.width / 2, 210);
+    if (!game.alive) {
+      ctx.fillStyle = 'rgba(5,5,20,0.55)';
+      ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+      ctx.fillStyle = '#ff5d5d';
+      ctx.font = 'bold 120px system-ui, sans-serif';
+      ctx.fillText('GAME OVER', WORLD.width / 2, 900);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 64px system-ui, sans-serif';
+      ctx.fillText('SCORE  ' + game.score, WORLD.width / 2, 1020);
+      ctx.fillStyle = '#9fb4ff';
+      ctx.font = 'bold 44px system-ui, sans-serif';
+      ctx.fillText('TAP TO PLAY AGAIN', WORLD.width / 2, 1120);
+    }
+  }
+
+  function frame() {
+    drawBackground(game.time);
+    drawLanes();
+    for (const m of game.meteors) drawMeteor(m);
+    drawPlayer();
+    drawHud();
+  }
+
+  // ---- loop ----
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    step(game, dt, null);
+    if (!game.alive && game.overTimer > WORLD.restartDelay) {
+      const fresh = createGame((Date.now() % 100000) | 0);
+      Object.assign(game, fresh);
+    }
+    frame();
+    requestAnimationFrame(loop);
+  }
+
+  function press() {
+    if (!game.alive) {
+      const fresh = createGame((Date.now() % 100000) | 0);
+      Object.assign(game, fresh);
+      return;
+    }
+    dash(game);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+      e.preventDefault();
+      press();
+    }
+  });
+  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); press(); });
+
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
